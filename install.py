@@ -1,8 +1,9 @@
 #!/usr/bin/env python
-"""Cross-platform installer for the lean-coder skill (Antigravity + Claude Code).
+"""Установщик личных скиллов для Claude Code и Antigravity (Python 3.10+, stdlib).
 
-Copies SKILL.md, README.md, references/, and scripts/ into Antigravity and/or
-Claude Code global or project-local skill directories.
+    python install.py                  поставить скиллы
+    python install.py --uninstall      удалить скиллы
+    python install.py --init <проект>  добавить в проект правила AGENTS.md
 """
 
 from __future__ import annotations
@@ -12,77 +13,171 @@ import shutil
 import sys
 from pathlib import Path
 
-if hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-
-SKILL_NAME = "lean-coder"
 PACKAGE_ROOT = Path(__file__).resolve().parent
-INCLUDE_ITEMS = ["SKILL.md", "README.md", "references", "scripts"]
-IGNORE_PATTERNS = shutil.ignore_patterns("__pycache__", "*.pyc", ".lean-coder", "*.tmp")
+SKILLS_DIR = PACKAGE_ROOT / "skills"
+TEMPLATE = PACKAGE_ROOT / "templates" / "AGENTS.md"
+
+MARKER = ".my-agents"  # есть только в папках, созданных этим установщиком
+BLOCK_START = "<!-- my-agents:start -->"
+BLOCK_END = "<!-- my-agents:end -->"
+IMPORT_LINE = "@AGENTS.md"
+
+TARGETS = {
+    "claude": Path(".claude") / "skills",
+    "antigravity": Path(".gemini") / "config" / "skills",
+}
 
 
-def resolve_targets(target: str, home: Path, project: Path | None) -> list[tuple[str, Path]]:
-    destinations: list[tuple[str, Path]] = []
-    if project is not None:
-        if target in ("antigravity", "all"):
-            destinations.append(("antigravity-project", project / ".agents" / "skills" / SKILL_NAME))
-        if target in ("claude", "all"):
-            destinations.append(("claude-project", project / ".claude" / "skills" / SKILL_NAME))
-    else:
-        if target in ("antigravity", "all"):
-            destinations.append(("antigravity-global", home / ".gemini" / "config" / "skills" / SKILL_NAME))
-        if target in ("claude", "all"):
-            destinations.append(("claude-global", home / ".claude" / "skills" / SKILL_NAME))
-    return destinations
+class InstallError(Exception):
+    pass
 
 
-def install_to(dest: Path, dry_run: bool = False) -> None:
-    if dry_run:
-        print(f"[DRY-RUN] Would install {SKILL_NAME} -> {dest}")
-        return
+def skill_sources() -> list[Path]:
+    return sorted(p for p in SKILLS_DIR.iterdir() if (p / "SKILL.md").is_file())
+
+
+def check_destination(dest: Path) -> None:
+    """Отказывает, если запись или удаление могут задеть чужие файлы."""
+    if dest.is_symlink():
+        raise InstallError(f"{dest} — ссылка, не трогаю")
+    resolved = dest.resolve()
+    if resolved.is_relative_to(PACKAGE_ROOT) or PACKAGE_ROOT.is_relative_to(resolved):
+        raise InstallError(f"{dest} пересекается с папкой исходников {PACKAGE_ROOT}")
+    if dest.exists() and not (dest / MARKER).is_file():
+        raise InstallError(f"{dest} уже существует и создан не этим установщиком")
+
+
+def install_skill(source: Path, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fresh = dest.parent / f".{dest.name}.new"
+    old = dest.parent / f".{dest.name}.old"
+    for leftover in (fresh, old):
+        if leftover.exists():
+            raise InstallError(f"Остаток прошлой установки: {leftover}. Проверьте и удалите.")
+
+    shutil.copytree(source, fresh, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    (fresh / MARKER).write_text("installed by my-agents\n", encoding="utf-8")
     if dest.exists():
-        shutil.rmtree(dest)
-    dest.mkdir(parents=True, exist_ok=True)
-    for item in INCLUDE_ITEMS:
-        src = PACKAGE_ROOT / item
-        dst = dest / item
-        if src.is_dir():
-            shutil.copytree(src, dst, ignore=IGNORE_PATTERNS)
-        elif src.is_file():
-            shutil.copy2(src, dst)
-    print(f"[INSTALLED] {SKILL_NAME} -> {dest}")
+        dest.rename(old)
+    try:
+        fresh.rename(dest)
+    except OSError:
+        if old.exists():
+            old.rename(dest)
+        raise
+    if old.exists():
+        shutil.rmtree(old)
 
 
-def uninstall_from(dest: Path, dry_run: bool = False) -> None:
-    if not dest.exists():
-        print(f"[SKIP] Not installed: {dest}")
-        return
-    if dry_run:
-        print(f"[DRY-RUN] Would remove {dest}")
-        return
-    shutil.rmtree(dest)
-    print(f"[REMOVED] {dest}")
+def manage_skills(home: Path, target: str, uninstall: bool, dry_run: bool) -> None:
+    names = list(TARGETS) if target == "all" else [target]
+    plan = [(src, home / TARGETS[n] / src.name) for n in names for src in skill_sources()]
+    if not plan:
+        raise InstallError(f"Не найдено ни одного скилла в {SKILLS_DIR}")
+
+    # Сначала проверяются все пути, потом меняется хотя бы один.
+    for _, dest in plan:
+        check_destination(dest)
+
+    for source, dest in plan:
+        if uninstall:
+            if not dest.exists():
+                print(f"[пропуск]  не установлен: {dest}")
+                continue
+            if not dry_run:
+                shutil.rmtree(dest)
+            print(f"[{'проверка' if dry_run else 'удалён'}]  {dest}")
+        else:
+            if not dry_run:
+                install_skill(source, dest)
+            print(f"[{'проверка' if dry_run else 'установлен'}]  {dest}")
+
+
+def read_keeping_newlines(path: Path) -> str:
+    if not path.exists():
+        return ""
+    try:
+        with path.open("r", encoding="utf-8", newline="") as fh:
+            return fh.read()
+    except UnicodeDecodeError as exc:
+        raise InstallError(f"{path} не в UTF-8, не изменяю") from exc
+
+
+def append_text(current: str, addition: str, newline: str) -> str:
+    if not current:
+        return addition
+    gap = newline if current.endswith(("\n", "\r")) else newline * 2
+    return current + gap + addition
+
+
+def merged_agents(current: str, block: str) -> str:
+    newline = "\r\n" if "\r\n" in current else "\n"
+    block = block.strip().replace("\r\n", "\n").replace("\n", newline)
+    starts, ends = current.count(BLOCK_START), current.count(BLOCK_END)
+    if starts == 0 and ends == 0:
+        return append_text(current, block + newline, newline)
+    if starts != 1 or ends != 1 or current.index(BLOCK_START) > current.index(BLOCK_END):
+        raise InstallError("В AGENTS.md повреждены метки my-agents, исправьте вручную")
+    head = current[: current.index(BLOCK_START)]
+    tail = current[current.index(BLOCK_END) + len(BLOCK_END) :]
+    return head + block + tail
+
+
+def merged_claude(current: str) -> str:
+    if any(line.strip().lstrip("﻿") == IMPORT_LINE for line in current.splitlines()):
+        return current
+    newline = "\r\n" if "\r\n" in current else "\n"
+    return append_text(current, IMPORT_LINE + newline, newline)
+
+
+def init_project(project: Path, dry_run: bool) -> None:
+    if not project.is_dir():
+        raise InstallError(f"Нет такой папки: {project}")
+    agents = project / "AGENTS.md"
+    claude = project / "CLAUDE.md"
+    block = TEMPLATE.read_text(encoding="utf-8")
+
+    # Оба результата вычисляются до первой записи.
+    changes = []
+    for path, merge in ((agents, lambda t: merged_agents(t, block)), (claude, merged_claude)):
+        before = read_keeping_newlines(path)
+        changes.append((path, before, merge(before)))
+
+    for path, before, after in changes:
+        if before == after:
+            print(f"[без изменений]  {path}")
+            continue
+        if not dry_run:
+            with path.open("w", encoding="utf-8", newline="") as fh:
+                fh.write(after)
+        print(f"[{'проверка' if dry_run else 'записан'}]  {path}")
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Install or uninstall lean-coder skill for Antigravity and Claude Code.")
-    parser.add_argument("--target", choices=["antigravity", "claude", "all"], default="all")
-    parser.add_argument("--project", default=None, help="Install into a specific project instead of global user config")
-    parser.add_argument("--home", default=None, help="Override home directory (useful for testing)")
-    parser.add_argument("--dry-run", action="store_true", help="Preview actions without modifying files")
-    parser.add_argument("--uninstall", action="store_true", help="Remove installed skill from targets")
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+    parser = argparse.ArgumentParser(description="Личные скиллы для Claude Code и Antigravity.")
+    parser.add_argument("--target", choices=[*TARGETS, "all"], default="all")
+    parser.add_argument("--init", metavar="ПРОЕКТ", help="добавить правила в AGENTS.md и CLAUDE.md проекта")
+    parser.add_argument("--uninstall", action="store_true", help="удалить установленные скиллы")
+    parser.add_argument("--dry-run", action="store_true", help="только показать действия")
+    parser.add_argument("--home", help="другая домашняя папка (для тестов)")
     args = parser.parse_args(argv)
 
-    home = Path(args.home).resolve() if args.home else Path.home()
-    project = Path(args.project).resolve() if args.project else None
-    targets = resolve_targets(args.target, home=home, project=project)
+    if args.init and args.uninstall:
+        parser.error("--init и --uninstall вместе не используются")
 
-    for label, dest in targets:
-        print(f"Target ({label}): {dest}")
-        if args.uninstall:
-            uninstall_from(dest, dry_run=args.dry_run)
+    try:
+        if args.init:
+            init_project(Path(args.init).expanduser().resolve(), args.dry_run)
         else:
-            install_to(dest, dry_run=args.dry_run)
+            home = Path(args.home).resolve() if args.home else Path.home()
+            manage_skills(home, args.target, args.uninstall, args.dry_run)
+    except (InstallError, OSError) as exc:
+        print(f"Ошибка: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 
