@@ -16,6 +16,9 @@ from pathlib import Path
 PACKAGE_ROOT = Path(__file__).resolve().parent
 SKILLS_DIR = PACKAGE_ROOT / "skills"
 SHARED_DIR = PACKAGE_ROOT / "shared"  # копируется в каждый скилл
+AGENTS_DIR = PACKAGE_ROOT / "agents"  # субагенты, только для Claude Code
+AGENT_TARGET = Path(".claude") / "agents"
+AGENT_MARKER = "<!-- installed by my-agents -->"  # есть в каждом нашем файле агента
 TEMPLATE = PACKAGE_ROOT / "templates" / "AGENTS.md"
 
 MARKER = ".my-agents"  # есть только в папках, созданных этим установщиком
@@ -79,9 +82,15 @@ def manage_skills(home: Path, target: str, uninstall: bool, dry_run: bool) -> No
     if not plan:
         raise InstallError(f"Не найдено ни одного скилла в {SKILLS_DIR}")
 
+    agents = []
+    if "claude" in names and AGENTS_DIR.is_dir():
+        agents = [(src, home / AGENT_TARGET / src.name) for src in sorted(AGENTS_DIR.glob("*.md"))]
+
     # Сначала проверяются все пути, потом меняется хотя бы один.
     for _, dest in plan:
         check_destination(dest)
+    for _, dest in agents:
+        check_agent_destination(dest)
 
     for source, dest in plan:
         if uninstall:
@@ -95,6 +104,28 @@ def manage_skills(home: Path, target: str, uninstall: bool, dry_run: bool) -> No
             if not dry_run:
                 install_skill(source, dest)
             print(f"[{'проверка' if dry_run else 'установлен'}]  {dest}")
+
+    for source, dest in agents:
+        if uninstall:
+            if not dest.exists():
+                print(f"[пропуск]  не установлен: {dest}")
+                continue
+            if not dry_run:
+                dest.unlink()
+            print(f"[{'проверка' if dry_run else 'удалён'}]  {dest}")
+        else:
+            if not dry_run:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, dest)
+            print(f"[{'проверка' if dry_run else 'установлен'}]  {dest}")
+
+
+def check_agent_destination(dest: Path) -> None:
+    """Отказывает, если файл агента с тем же именем создан не этим установщиком."""
+    if dest.is_symlink():
+        raise InstallError(f"{dest} — ссылка, не трогаю")
+    if dest.exists() and AGENT_MARKER not in dest.read_text(encoding="utf-8", errors="replace"):
+        raise InstallError(f"{dest} уже существует и создан не этим установщиком")
 
 
 def read_keeping_newlines(path: Path) -> str:

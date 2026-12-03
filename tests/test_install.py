@@ -63,9 +63,25 @@ class Skills(TempCase):
                 for shared in (ROOT / "shared").glob("*.md"):
                     self.assertTrue((self.tmp / base / name / shared.name).is_file())
             self.assertEqual(sorted(p.name for p in (self.tmp / base).iterdir()), list(SKILLS))
+        agent = self.tmp / ".claude" / "agents" / "my-worker.md"
+        self.assertIn(install.AGENT_MARKER, agent.read_text(encoding="utf-8"))
         self.assertEqual(run("--home", home, "--uninstall"), 0)
         for base in BASES:
             self.assertEqual(list((self.tmp / base).iterdir()), [])
+        self.assertFalse(agent.exists())
+
+    def test_foreign_agent_is_kept(self) -> None:
+        agent = self.tmp / ".claude" / "agents" / "my-worker.md"
+        agent.parent.mkdir(parents=True)
+        agent.write_text("чужой", encoding="utf-8")
+        for extra in ((), ("--uninstall",)):
+            self.assertEqual(run("--home", str(self.tmp), *extra), 1)
+            self.assertEqual(agent.read_text(encoding="utf-8"), "чужой")
+        self.assertFalse((self.tmp / BASES[0]).exists())
+
+    def test_antigravity_only_skips_agents(self) -> None:
+        self.assertEqual(run("--home", str(self.tmp), "--target", "antigravity"), 0)
+        self.assertFalse((self.tmp / ".claude").exists())
 
     def test_dry_run_writes_nothing(self) -> None:
         self.assertEqual(run("--home", str(self.tmp), "--dry-run"), 0)
