@@ -22,6 +22,7 @@ MARKER = ".my-agents"  # есть только в папках, созданны
 BLOCK_START = "<!-- my-agents:start -->"
 BLOCK_END = "<!-- my-agents:end -->"
 IMPORT_LINE = "@AGENTS.md"
+LOCAL_FILES = ("HANDOFF.md", "todo.md")  # не коммитятся, прячутся через .git/info/exclude
 
 TARGETS = {
     "claude": Path(".claude") / "skills",
@@ -154,6 +155,29 @@ def init_project(project: Path, dry_run: bool) -> None:
             with path.open("w", encoding="utf-8", newline="") as fh:
                 fh.write(after)
         print(f"[{'проверка' if dry_run else 'записан'}]  {path}")
+
+    exclude_local_files(project, dry_run)
+
+
+def exclude_local_files(project: Path, dry_run: bool) -> None:
+    """Прячет HANDOFF.md и todo.md от git, не трогая .gitignore проекта."""
+    git_dir = project / ".git"
+    if not git_dir.is_dir():
+        print("[пропуск]  не git-репозиторий или worktree: HANDOFF.md и todo.md не скрыты")
+        return
+    exclude = git_dir / "info" / "exclude"
+    current = read_keeping_newlines(exclude)
+    present = {line.strip() for line in current.splitlines()}
+    missing = [f"/{name}" for name in LOCAL_FILES if f"/{name}" not in present]
+    if not missing:
+        print(f"[без изменений]  {exclude}")
+        return
+    if not dry_run:
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        newline = "\r\n" if "\r\n" in current else "\n"
+        with exclude.open("w", encoding="utf-8", newline="") as fh:
+            fh.write(append_text(current, newline.join(missing) + newline, newline))
+    print(f"[{'проверка' if dry_run else 'записан'}]  {exclude}")
 
 
 def main(argv: list[str] | None = None) -> int:

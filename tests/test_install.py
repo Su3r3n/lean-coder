@@ -103,6 +103,20 @@ class Init(TempCase):
         self.assertEqual((self.tmp / "AGENTS.md").read_bytes(), first)
         self.assertEqual((self.tmp / "CLAUDE.md").read_text(encoding="utf-8"), "@AGENTS.md\n")
 
+    def test_hides_local_files_from_git(self) -> None:
+        subprocess.run(["git", "init", "-q", str(self.tmp)], check=True)
+        exclude = self.tmp / ".git" / "info" / "exclude"
+        for _ in range(2):  # повторный запуск ничего не дублирует
+            self.assertEqual(run("--init", str(self.tmp)), 0)
+        lines = exclude.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines.count("/HANDOFF.md"), 1)
+        self.assertEqual(lines.count("/todo.md"), 1)
+        (self.tmp / "HANDOFF.md").write_text("x", encoding="utf-8")
+        status = subprocess.run(
+            ["git", "-C", str(self.tmp), "status", "--porcelain"], capture_output=True, text=True
+        ).stdout
+        self.assertNotIn("HANDOFF.md", status)
+
     def test_keeps_user_text_and_crlf(self) -> None:
         (self.tmp / "AGENTS.md").write_bytes("# Мои правила\r\nстрока\r\n".encode())
         (self.tmp / "CLAUDE.md").write_bytes(b"notes")
