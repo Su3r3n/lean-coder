@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import re
 import shutil
 import subprocess
 import sys
@@ -41,6 +42,15 @@ class SkillFiles(unittest.TestCase):
             self.assertIn("disable-model-invocation: true", front)
             self.assertIn(f"/{name}", front)
 
+    def test_referenced_shared_files_exist(self) -> None:
+        """Каждый файл, на который ссылаются скиллы и роли, лежит в shared/."""
+        shared = {p.name for p in (ROOT / "shared").glob("*.md")}
+        texts = [(ROOT / "skills" / n / "SKILL.md").read_text(encoding="utf-8") for n in SKILLS]
+        texts += [(ROOT / "shared" / n).read_text(encoding="utf-8") for n in shared]
+        for text in texts:
+            for ref in re.findall(r"(role-[a-z]+\.md|templates\.md)", text):
+                self.assertIn(ref, shared)
+
 
 class Skills(TempCase):
     def test_install_update_uninstall(self) -> None:
@@ -50,7 +60,8 @@ class Skills(TempCase):
         for base in BASES:
             for name in SKILLS:
                 self.assertTrue((self.tmp / base / name / "SKILL.md").is_file())
-                self.assertTrue((self.tmp / base / name / "templates.md").is_file())
+                for shared in (ROOT / "shared").glob("*.md"):
+                    self.assertTrue((self.tmp / base / name / shared.name).is_file())
             self.assertEqual(sorted(p.name for p in (self.tmp / base).iterdir()), list(SKILLS))
         self.assertEqual(run("--home", home, "--uninstall"), 0)
         for base in BASES:
