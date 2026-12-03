@@ -15,6 +15,7 @@ from pathlib import Path
 
 PACKAGE_ROOT = Path(__file__).resolve().parent
 SKILLS_DIR = PACKAGE_ROOT / "skills"
+SHARED_DIR = PACKAGE_ROOT / "shared"  # копируется в каждый скилл
 TEMPLATE = PACKAGE_ROOT / "templates" / "AGENTS.md"
 
 MARKER = ".my-agents"  # есть только в папках, созданных этим установщиком
@@ -56,6 +57,8 @@ def install_skill(source: Path, dest: Path) -> None:
             raise InstallError(f"Остаток прошлой установки: {leftover}. Проверьте и удалите.")
 
     shutil.copytree(source, fresh, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    for shared in sorted(SHARED_DIR.glob("*.md")):
+        shutil.copy2(shared, fresh / shared.name)
     (fresh / MARKER).write_text("installed by my-agents\n", encoding="utf-8")
     if dest.exists():
         dest.rename(old)

@@ -50,6 +50,7 @@ class Skills(TempCase):
         for base in BASES:
             for name in SKILLS:
                 self.assertTrue((self.tmp / base / name / "SKILL.md").is_file())
+                self.assertTrue((self.tmp / base / name / "templates.md").is_file())
             self.assertEqual(sorted(p.name for p in (self.tmp / base).iterdir()), list(SKILLS))
         self.assertEqual(run("--home", home, "--uninstall"), 0)
         for base in BASES:
