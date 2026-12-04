@@ -48,7 +48,7 @@ class SkillFiles(unittest.TestCase):
         texts = [(ROOT / "skills" / n / "SKILL.md").read_text(encoding="utf-8") for n in SKILLS]
         texts += [(ROOT / "shared" / n).read_text(encoding="utf-8") for n in shared]
         for text in texts:
-            for ref in re.findall(r"(role-[a-z]+\.md|templates\.md)", text):
+            for ref in re.findall(r"(role-[a-z]+\.md|templates\.md|sprint-end\.md)", text):
                 self.assertIn(ref, shared)
 
 
