@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import re
 import shutil
 import subprocess
 import sys
@@ -41,6 +42,15 @@ class SkillFiles(unittest.TestCase):
             self.assertIn("disable-model-invocation: true", front)
             self.assertIn(f"/{name}", front)
 
+    def test_referenced_shared_files_exist(self) -> None:
+        """Каждый файл, на который ссылаются скиллы и роли, лежит в shared/."""
+        shared = {p.name for p in (ROOT / "shared").glob("*.md")}
+        texts = [(ROOT / "skills" / n / "SKILL.md").read_text(encoding="utf-8") for n in SKILLS]
+        texts += [(ROOT / "shared" / n).read_text(encoding="utf-8") for n in shared]
+        for text in texts:
+            for ref in re.findall(r"(role-[a-z]+\.md|templates\.md|sprint-end\.md)", text):
+                self.assertIn(ref, shared)
+
 
 class Skills(TempCase):
     def test_install_update_uninstall(self) -> None:
@@ -50,10 +60,28 @@ class Skills(TempCase):
         for base in BASES:
             for name in SKILLS:
                 self.assertTrue((self.tmp / base / name / "SKILL.md").is_file())
+                for shared in (ROOT / "shared").glob("*.md"):
+                    self.assertTrue((self.tmp / base / name / shared.name).is_file())
             self.assertEqual(sorted(p.name for p in (self.tmp / base).iterdir()), list(SKILLS))
+        agent = self.tmp / ".claude" / "agents" / "my-worker.md"
+        self.assertIn(install.AGENT_MARKER, agent.read_text(encoding="utf-8"))
         self.assertEqual(run("--home", home, "--uninstall"), 0)
         for base in BASES:
             self.assertEqual(list((self.tmp / base).iterdir()), [])
+        self.assertFalse(agent.exists())
+
+    def test_foreign_agent_is_kept(self) -> None:
+        agent = self.tmp / ".claude" / "agents" / "my-worker.md"
+        agent.parent.mkdir(parents=True)
+        agent.write_text("чужой", encoding="utf-8")
+        for extra in ((), ("--uninstall",)):
+            self.assertEqual(run("--home", str(self.tmp), *extra), 1)
+            self.assertEqual(agent.read_text(encoding="utf-8"), "чужой")
+        self.assertFalse((self.tmp / BASES[0]).exists())
+
+    def test_antigravity_only_skips_agents(self) -> None:
+        self.assertEqual(run("--home", str(self.tmp), "--target", "antigravity"), 0)
+        self.assertFalse((self.tmp / ".claude").exists())
 
     def test_dry_run_writes_nothing(self) -> None:
         self.assertEqual(run("--home", str(self.tmp), "--dry-run"), 0)
@@ -90,6 +118,20 @@ class Init(TempCase):
         self.assertEqual(run("--init", str(self.tmp)), 0)
         self.assertEqual((self.tmp / "AGENTS.md").read_bytes(), first)
         self.assertEqual((self.tmp / "CLAUDE.md").read_text(encoding="utf-8"), "@AGENTS.md\n")
+
+    def test_hides_local_files_from_git(self) -> None:
+        subprocess.run(["git", "init", "-q", str(self.tmp)], check=True)
+        exclude = self.tmp / ".git" / "info" / "exclude"
+        for _ in range(2):  # повторный запуск ничего не дублирует
+            self.assertEqual(run("--init", str(self.tmp)), 0)
+        lines = exclude.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines.count("/HANDOFF.md"), 1)
+        self.assertEqual(lines.count("/todo.md"), 1)
+        (self.tmp / "HANDOFF.md").write_text("x", encoding="utf-8")
+        status = subprocess.run(
+            ["git", "-C", str(self.tmp), "status", "--porcelain"], capture_output=True, text=True
+        ).stdout
+        self.assertNotIn("HANDOFF.md", status)
 
     def test_keeps_user_text_and_crlf(self) -> None:
         (self.tmp / "AGENTS.md").write_bytes("# Мои правила\r\nстрока\r\n".encode())

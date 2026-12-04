@@ -15,12 +15,17 @@ from pathlib import Path
 
 PACKAGE_ROOT = Path(__file__).resolve().parent
 SKILLS_DIR = PACKAGE_ROOT / "skills"
+SHARED_DIR = PACKAGE_ROOT / "shared"  # копируется в каждый скилл
+AGENTS_DIR = PACKAGE_ROOT / "agents"  # субагенты, только для Claude Code
+AGENT_TARGET = Path(".claude") / "agents"
+AGENT_MARKER = "<!-- installed by my-agents -->"  # есть в каждом нашем файле агента
 TEMPLATE = PACKAGE_ROOT / "templates" / "AGENTS.md"
 
 MARKER = ".my-agents"  # есть только в папках, созданных этим установщиком
 BLOCK_START = "<!-- my-agents:start -->"
 BLOCK_END = "<!-- my-agents:end -->"
 IMPORT_LINE = "@AGENTS.md"
+LOCAL_FILES = ("HANDOFF.md", "todo.md")  # не коммитятся, прячутся через .git/info/exclude
 
 TARGETS = {
     "claude": Path(".claude") / "skills",
@@ -56,6 +61,8 @@ def install_skill(source: Path, dest: Path) -> None:
             raise InstallError(f"Остаток прошлой установки: {leftover}. Проверьте и удалите.")
 
     shutil.copytree(source, fresh, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    for shared in sorted(SHARED_DIR.glob("*.md")):
+        shutil.copy2(shared, fresh / shared.name)
     (fresh / MARKER).write_text("installed by my-agents\n", encoding="utf-8")
     if dest.exists():
         dest.rename(old)
@@ -75,9 +82,15 @@ def manage_skills(home: Path, target: str, uninstall: bool, dry_run: bool) -> No
     if not plan:
         raise InstallError(f"Не найдено ни одного скилла в {SKILLS_DIR}")
 
+    agents = []
+    if "claude" in names and AGENTS_DIR.is_dir():
+        agents = [(src, home / AGENT_TARGET / src.name) for src in sorted(AGENTS_DIR.glob("*.md"))]
+
     # Сначала проверяются все пути, потом меняется хотя бы один.
     for _, dest in plan:
         check_destination(dest)
+    for _, dest in agents:
+        check_agent_destination(dest)
 
     for source, dest in plan:
         if uninstall:
@@ -91,6 +104,28 @@ def manage_skills(home: Path, target: str, uninstall: bool, dry_run: bool) -> No
             if not dry_run:
                 install_skill(source, dest)
             print(f"[{'проверка' if dry_run else 'установлен'}]  {dest}")
+
+    for source, dest in agents:
+        if uninstall:
+            if not dest.exists():
+                print(f"[пропуск]  не установлен: {dest}")
+                continue
+            if not dry_run:
+                dest.unlink()
+            print(f"[{'проверка' if dry_run else 'удалён'}]  {dest}")
+        else:
+            if not dry_run:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, dest)
+            print(f"[{'проверка' if dry_run else 'установлен'}]  {dest}")
+
+
+def check_agent_destination(dest: Path) -> None:
+    """Отказывает, если файл агента с тем же именем создан не этим установщиком."""
+    if dest.is_symlink():
+        raise InstallError(f"{dest} — ссылка, не трогаю")
+    if dest.exists() and AGENT_MARKER not in dest.read_text(encoding="utf-8", errors="replace"):
+        raise InstallError(f"{dest} уже существует и создан не этим установщиком")
 
 
 def read_keeping_newlines(path: Path) -> str:
@@ -151,6 +186,29 @@ def init_project(project: Path, dry_run: bool) -> None:
             with path.open("w", encoding="utf-8", newline="") as fh:
                 fh.write(after)
         print(f"[{'проверка' if dry_run else 'записан'}]  {path}")
+
+    exclude_local_files(project, dry_run)
+
+
+def exclude_local_files(project: Path, dry_run: bool) -> None:
+    """Прячет HANDOFF.md и todo.md от git, не трогая .gitignore проекта."""
+    git_dir = project / ".git"
+    if not git_dir.is_dir():
+        print("[пропуск]  не git-репозиторий или worktree: HANDOFF.md и todo.md не скрыты")
+        return
+    exclude = git_dir / "info" / "exclude"
+    current = read_keeping_newlines(exclude)
+    present = {line.strip() for line in current.splitlines()}
+    missing = [f"/{name}" for name in LOCAL_FILES if f"/{name}" not in present]
+    if not missing:
+        print(f"[без изменений]  {exclude}")
+        return
+    if not dry_run:
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        newline = "\r\n" if "\r\n" in current else "\n"
+        with exclude.open("w", encoding="utf-8", newline="") as fh:
+            fh.write(append_text(current, newline.join(missing) + newline, newline))
+    print(f"[{'проверка' if dry_run else 'записан'}]  {exclude}")
 
 
 def main(argv: list[str] | None = None) -> int:
