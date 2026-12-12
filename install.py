@@ -61,7 +61,7 @@ def install_skill(source: Path, dest: Path) -> None:
             raise InstallError(f"Остаток прошлой установки: {leftover}. Проверьте и удалите.")
 
     shutil.copytree(source, fresh, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-    for shared in sorted(SHARED_DIR.glob("*.md")):
+    for shared in sorted([*SHARED_DIR.glob("*.md"), *SHARED_DIR.glob("*.py")]):
         shutil.copy2(shared, fresh / shared.name)
     (fresh / MARKER).write_text("installed by my-agents\n", encoding="utf-8")
     if dest.exists():
