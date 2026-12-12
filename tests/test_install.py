@@ -44,11 +44,12 @@ class SkillFiles(unittest.TestCase):
 
     def test_referenced_shared_files_exist(self) -> None:
         """Каждый файл, на который ссылаются скиллы и роли, лежит в shared/."""
-        shared = {p.name for p in (ROOT / "shared").glob("*.md")}
+        shared = {p.name for p in (ROOT / "shared").iterdir() if p.suffix in (".md", ".py")}
         texts = [(ROOT / "skills" / n / "SKILL.md").read_text(encoding="utf-8") for n in SKILLS]
-        texts += [(ROOT / "shared" / n).read_text(encoding="utf-8") for n in shared]
+        texts += [(ROOT / "shared" / n).read_text(encoding="utf-8") for n in shared if n.endswith(".md")]
+        pattern = r"(role-[a-z]+\.md|templates\.md|sprint-end\.md|map_check\.py)"
         for text in texts:
-            for ref in re.findall(r"(role-[a-z]+\.md|templates\.md|sprint-end\.md)", text):
+            for ref in re.findall(pattern, text):
                 self.assertIn(ref, shared)
 
 
@@ -60,7 +61,7 @@ class Skills(TempCase):
         for base in BASES:
             for name in SKILLS:
                 self.assertTrue((self.tmp / base / name / "SKILL.md").is_file())
-                for shared in (ROOT / "shared").glob("*.md"):
+                for shared in [*(ROOT / "shared").glob("*.md"), *(ROOT / "shared").glob("*.py")]:
                     self.assertTrue((self.tmp / base / name / shared.name).is_file())
             self.assertEqual(sorted(p.name for p in (self.tmp / base).iterdir()), list(SKILLS))
         agent = self.tmp / ".claude" / "agents" / "my-worker.md"
