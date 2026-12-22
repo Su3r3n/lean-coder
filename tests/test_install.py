@@ -47,7 +47,7 @@ class SkillFiles(unittest.TestCase):
         shared = {p.name for p in (ROOT / "shared").iterdir() if p.suffix in (".md", ".py")}
         texts = [(ROOT / "skills" / n / "SKILL.md").read_text(encoding="utf-8") for n in SKILLS]
         texts += [(ROOT / "shared" / n).read_text(encoding="utf-8") for n in shared if n.endswith(".md")]
-        pattern = r"(role-[a-z]+\.md|templates\.md|sprint-end\.md|map_check\.py)"
+        pattern = r"(role-[a-z]+\.md|templates\.md|sprint-end\.md|modes\.md|map_check\.py)"
         for text in texts:
             for ref in re.findall(pattern, text):
                 self.assertIn(ref, shared)
